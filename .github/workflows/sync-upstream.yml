@@ -5,8 +5,7 @@ on:
     - cron: '23 */6 * * *'
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: sync-upstream
@@ -20,11 +19,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      GH_TOKEN: ${{ github.token }}
       UPSTREAM_REPOSITORY: YyAdnBug/kitty-tools
       FORK_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
+      - name: Create a GitHub App token for this fork
+        id: app_token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.UPSTREAM_SYNC_APP_ID }}
+          private-key: ${{ secrets.UPSTREAM_SYNC_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
       - name: Sync the default branch
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
         shell: bash
         run: |
           upstream_branch=$(git ls-remote --symref "https://github.com/${UPSTREAM_REPOSITORY}.git" HEAD |
@@ -38,3 +47,8 @@ jobs:
 
           gh api --method POST "repos/${GITHUB_REPOSITORY}/merge-upstream" \
             --raw-field "branch=${upstream_branch}"
+
+      - name: Report GitHub App authorization failure
+        if: failure() && steps.app_token.outcome == 'failure'
+        run: |
+          echo "::error title=Upstream sync authorization failed::Check the App ID and private key, and confirm the GitHub App is installed on this fork with Contents and Workflows write access."
